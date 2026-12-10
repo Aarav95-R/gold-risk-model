@@ -1,96 +1,72 @@
 # Gold Price Risk Model
 
-A Monte Carlo simulation framework for modelling gold price risk using Geometric Brownian Motion (GBM) with a simple regime-switching volatility model.
+**Status: in progress.** The data layer is built and tested. The simulation, risk and plotting modules described under *Planned design* are not implemented yet.
 
-## Overview
+A Monte Carlo framework for gold price risk: Geometric Brownian Motion (GBM) with regime-switching volatility, producing Value at Risk (VaR) and Conditional VaR (Expected Shortfall) over 30, 60 and 90 trading-day horizons, then **backtesting those VaR forecasts against what actually happened**.
 
-The model simulates 10,000 gold price paths across three time horizons (30, 60, 90 trading days) and computes Value at Risk (VaR) and Conditional VaR (CVaR / Expected Shortfall) from the resulting return distribution.
+## What works today
 
-A rolling-volatility regime detector selects between a low-vol and high-vol GBM parameter set, giving the simulation a basic awareness of current market conditions.
-
-## Project Structure
-
-```
-gold-risk-model/
-├── main.py                  # Entry point — orchestrates the full pipeline
-├── requirements.txt
-├── README.md
-└── gold_risk/
-    ├── __init__.py
-    ├── config.py            # All model parameters and constants
-    ├── regime.py            # Historical return generation and regime detection
-    ├── simulation.py        # Vectorised GBM price-path simulation
-    ├── risk.py              # VaR and CVaR computation
-    ├── plotting.py          # Matplotlib chart generation
-    └── reporting.py         # Console summary and interpretation
-```
-
-## Methodology
-
-### Geometric Brownian Motion
-
-Each price path follows:
-
-```
-S(t + dt) = S(t) * exp((mu - 0.5 * sigma^2) * dt + sigma * sqrt(dt) * Z)
-```
-
-where `Z ~ N(0, 1)` and `dt = 1 / 252`.
-
-### Regime Switching
-
-The model compares 21-day rolling annualised volatility against the long-run annualised volatility of a synthetic price history:
-
-- **Low-vol regime** — sigma = 12% per annum
-- **High-vol regime** — sigma = 22% per annum
-
-### Risk Metrics
-
-| Metric | Definition |
-|--------|------------|
-| VaR 95% | Maximum loss not exceeded in 95% of simulated scenarios |
-| CVaR 95% | Average loss in the worst 5% of simulated scenarios |
-
-## Getting Started
-
-### Install dependencies
+| Component | File | State |
+|---|---|---|
+| Gold futures data (`GC=F`) and GBM calibration (annualised drift and volatility from log-returns) | `gold_risk/data.py` | ✅ Done |
+| Unit tests with a mocked data feed (no network needed) | `tests/test_data.py` | ✅ Done |
+| Regime detection, simulation, VaR/CVaR, plots, entry point | see below | ⏳ Planned |
 
 ```bash
 pip install -r requirements.txt
+python -m pytest -q
 ```
 
-### Run the model
+## Planned design
 
-```bash
-python3 main.py
+```
+gold-risk-model/
+├── main.py                  # Entry point: fetch → detect regime → simulate → risk → report
+├── gold_risk/
+│   ├── data.py              # ✅ Fetch GC=F, compute log-returns, calibrate mu and sigma
+│   ├── config.py            # Model parameters and constants
+│   ├── regime.py            # Rolling-volatility regime detection
+│   ├── simulation.py        # Vectorised GBM price-path simulation
+│   ├── risk.py              # VaR and CVaR
+│   ├── backtest.py          # VaR backtesting (Kupiec and Christoffersen tests)
+│   └── plotting.py          # Path fans and return distributions
+└── tests/
 ```
 
-### Output
+### Geometric Brownian Motion
 
-- Printed VaR / CVaR table for 30, 60, and 90-day horizons
-- `gold_risk_results.png` — 6-panel chart:
-  - **Top row**: simulated price-path fans with percentile bands
-  - **Bottom row**: terminal return distributions with VaR / CVaR markers
+Each simulated price path follows
 
-## Parameters
+```
+S(t + dt) = S(t) * exp((mu - 0.5 * sigma^2) * dt + sigma * sqrt(dt) * Z),   Z ~ N(0, 1),  dt = 1/252
+```
 
-All parameters are centralised in `gold_risk/config.py`:
+with `mu` and `sigma` calibrated from real `GC=F` closes by `data.py`.
+
+### Regime switching
+
+21-day rolling annualised volatility is compared with its long-run level to choose a low-volatility or high-volatility parameter set, so the simulation reflects current market conditions.
+
+### Risk metrics
+
+| Metric | Definition |
+|--------|------------|
+| VaR 95% | Loss not exceeded in 95% of simulated scenarios |
+| CVaR 95% | Average loss in the worst 5% of simulated scenarios |
+
+### VaR backtesting
+
+A VaR model is only useful if it is right about how often it is wrong. The backtest walks forward through history, forecasts each day's 95% VaR using only past data, and counts the days the actual loss exceeded it:
+
+- **Kupiec test**: is the exceedance rate consistent with 5%?
+- **Christoffersen test**: are exceedances independent, or do they cluster in volatile periods?
+
+### Parameters (planned `config.py`)
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `SPOT_PRICE` | 2350.0 | Starting gold price (USD/oz) |
-| `MU` | 0.08 | Annualised drift (8%) |
-| `SIGMA_LOW` | 0.12 | Annualised vol, low-vol regime (12%) |
-| `SIGMA_HIGH` | 0.22 | Annualised vol, high-vol regime (22%) |
-| `N_SIMS` | 10,000 | Number of Monte Carlo paths |
-| `HORIZONS` | [30, 60, 90] | Forecast horizons in trading days |
+| `N_SIMS` | 10,000 | Monte Carlo paths |
+| `HORIZONS` | 30, 60, 90 | Forecast horizons in trading days |
 | `VAR_CONFIDENCE` | 0.95 | VaR confidence level |
+| `ROLLING_WINDOW` | 21 | Days used for regime detection |
 | `RANDOM_SEED` | 42 | Seed for reproducibility |
-
-## Dependencies
-
-- `numpy` — vectorised simulation and statistics
-- `pandas` — data structures (available for extension)
-- `matplotlib` — chart generation
-
-All tested on my local machine
